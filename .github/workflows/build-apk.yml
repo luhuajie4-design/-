@@ -2,54 +2,84 @@
 name: Build Android APK
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
+
     steps:
+      # 1. 下载仓库文件
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 2. 配置 Java 17
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
+      # 3. 配置 Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      # 4. 配置 Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
         with:
-          gradle-version: '8.9'
+          packages: platform-tools
+          accept-android-sdk-licenses: true
 
-
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses || true
-
-      
-      - name: Install Android SDK
-      run: |
-        SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-        SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)"
-        if [ -z "$SDKMANAGER" ]; then
-          echo "sdkmanager not found"
-          exit 1
-        fi
-        yes | "$SDKMANAGER" --licenses || true
-        "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
-
-
-        - name: Extract game project
+      # 5. 安装项目需要的 Android 平台
+      - name: Install Android SDK packages
         run: |
-          mkdir extracted
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      # 6. 解压游戏项目
+      - name: Extract game project
+        run: |
+          mkdir -p extracted
           unzip -q THE_LAST_NIGHT_ANDROID_PROJECT.zip -d extracted
 
-        - name: Build APK
-        run: |
-          gradle --no-daemon -p extracted/THE_LAST_NIGHT_ANDROID assembleDebug
+          SETTINGS_FILE=$(find extracted -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -print -quit)
 
-        - name: Upload APK
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "错误：没有找到 Gradle 项目配置文件"
+            echo "请检查 ZIP 压缩包内部结构"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "找到项目目录：$PROJECT_DIR"
+
+      # 7. 编译 APK
+      - name: Build APK
+        run: |
+          gradle --no-daemon -p "$PROJECT_DIR" assembleDebug
+
+      # 8. 整理 APK
+      - name: Prepare APK
+        run: |
+          mkdir -p build-output
+
+          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" \
+             build-output/THE_LAST_NIGHT.apk
+
+      # 9. 上传 APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: THE_LAST_NIGHT_APK
-          path: extracted/THE_LAST_NIGHT_ANDROID/app/build/outputs/apk/debug/app-debug.apk
+          path: build-output/THE_LAST_NIGHT.apk
+          if-no-files-found: error
+          retention-days: 7
